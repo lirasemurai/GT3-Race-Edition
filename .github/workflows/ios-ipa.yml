@@ -1,0 +1,45 @@
+name: GT3 Race Edition iOS
+on:
+  push:
+    branches: [ios-dualsense]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  ipa:
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Configure iPhone build
+        run: |
+          cmake -S . -B build-ios -G Xcode -DCMAKE_SYSTEM_NAME=iOS \
+            -DCMAKE_OSX_SYSROOT=iphoneos -DCMAKE_OSX_ARCHITECTURES=arm64 \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=16.0 -DGT3R_DISCORD_STATUS=OFF \
+            -DGT3R_BUILD_TOOLS=OFF -DGT3R_BUILD_TESTS=OFF
+      - name: Build unsigned app
+        run: |
+          cmake --build build-ios --config Release --target gt3r -- \
+            CODE_SIGNING_ALLOWED=NO STRIP_INSTALLED_PRODUCT=NO -quiet
+      - name: Package and verify device app
+        shell: bash
+        run: |
+          mkdir Payload
+          ditto build-ios/Release-iphoneos/gt3r.app Payload/gt3r.app
+          app=Payload/gt3r.app
+          bin="$app/gt3r"
+          plutil -lint "$app/Info.plist"
+          test "$(plutil -extract CFBundleIdentifier raw "$app/Info.plist")" = com.lirasemurai.gt3raceedition
+          xcrun lipo "$bin" -verify_arch arm64
+          xcrun nm -U "$bin" > symbols.txt
+          grep -E ' [Tt] _gt3r_ios_send_dualsense$' symbols.txt
+          otool -L "$bin" | grep GameController.framework
+          zip -qry GT3-Race-Edition.ipa Payload
+          unzip -tq GT3-Race-Edition.ipa
+      - uses: actions/upload-artifact@v4
+        with:
+          name: GT3-Race-Edition-unsigned
+          path: GT3-Race-Edition.ipa
+          if-no-files-found: error
